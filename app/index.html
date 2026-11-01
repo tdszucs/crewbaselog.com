@@ -2058,19 +2058,23 @@ function calRoster(evs){
         label(iso, code || "duty"); }
       continue;
     }
-    const s0 = Date.parse(e.start?.dateTime), t1 = Date.parse(e.end?.dateTime); if (!(s0 > 0) || !(t1 > s0)) continue;
+    const s0 = Date.parse(e.start?.dateTime), t1 = Date.parse(e.end?.dateTime); if (!(s0 > 0)) continue;
+    // standby and "available" are written like flights ("SBY - AUH (0200) - AUH (1000)", "AVLB - AUH () - AUH ()"): by the first word
+    const tok = x => String(x || "").trim().split(/\s+/)[0], sbyTok = CAL_SBY.test(tok(e.summary)) || CAL_SBY.test(tok(first));
+    if (!(t1 > s0)) { if (sbyTok) { const d = day(isoOf(s0)); d.sby.push([0, 1440]); d.standby = true; label(isoOf(s0), tok(e.summary) || "SBY"); } continue; }   // available all day: no times
     const flights = [];
     for (const ln of desc.split("\n")) { const pts = [...ln.matchAll(/\b([A-Z]{3,4})\s+\((\d{2})(\d{2})/g)], ap = pts.map(m => m[1]), no = ln.match(/^\s*([A-Z0-9]{1,7})\s+-\s+[A-Z]{3,4}\s+\(/);
       let add = 0, prev = -1; const tm = pts.map(m => { const t = +m[2] * 60 + +m[3]; if (t < prev) add += 1440; prev = t; return t + add; });   // minutes UTC, past midnight for a later leg
       if (ap.length > 1) flights.push({ no: no ? no[1] : "", ap, tm }); }
     if (!flights.length) { const m = (e.summary || "").match(/^\s*([A-Z0-9]{1,7})\s+([A-Z]{3,4}(?:-[A-Z]{3,4})+)/); if (m) flights.push({ no: m[1], ap: m[2].split("-") }); }
-    const sby = !flights.length && CAL_SBY.test(`${e.summary || ""} ${first}`), dest = flights.length ? flights[flights.length - 1].ap.slice(-1)[0] : null;
+    if (sbyTok) flights.length = 0;
+    const sby = sbyTok || (!flights.length && CAL_SBY.test(`${e.summary || ""} ${first}`)), dest = flights.length ? flights[flights.length - 1].ap.slice(-1)[0] : null;
     const a = isoOf(s0), z = isoOf(t1);
     for (let t = Date.parse(a); t <= Date.parse(z); t += 864e5) { const iso = isoOf(t), d = day(iso), w = [iso === a ? mins(s0) : 0, iso === z ? mins(t1) : 1440];
       if (w[1] <= w[0] && iso === z) continue;   // ends at midnight sharp
       (sby ? d.sby : d.duties).push(w); if (sby) d.standby = true;
       if (iso === a && flights.length) d.legs = (d.legs || []).concat(flights.flatMap(f => f.ap.slice(0, -1).map((from, i) => ({ no: f.no, from, to: f.ap[i + 1], dep: f.tm[i] }))));
-      if (iso === a) label(iso, flights.length ? flights.map(f => `flight ${f.no} · ${f.ap.join("-")}`).join(" · ") : sby ? `${(e.summary || "SBY").trim()} ${cbClock(w[0])}–${cbClock(w[1])}` : (e.summary || "duty").trim());
+      if (iso === a) label(iso, flights.length ? flights.map(f => `flight ${f.no} · ${f.ap.join("-")}`).join(" · ") : sby ? `${tok(e.summary) || "SBY"} ${cbClock(w[0])}–${cbClock(w[1])}` : (e.summary || "duty").trim());
       else if (flights.length) label(iso, `arrives ${dest}`);
       if (iso === z && dest) d.lands = dest; }
   }
@@ -2088,6 +2092,8 @@ async function calSync(){
       evs.push(...(j.items || []).filter(e => /AIMS eCrew/i.test(e.description || ""))); pageToken = j.nextPageToken || ""; } while (pageToken); }
     if (!evs.length) { msg("No AIMS roster found in your calendars. In the AIMS eCrew app, share the roster to Google Calendar first."); return; }
     const D = calRoster(evs), C = cb(); Object.assign(C.me.days, D); C.me.name = data.profile.name || C.me.name; if (!C.me.base) C.me.base = data.profile.base || "";
+    // no home base set: the airport most trips start from (the roster needs it to tell a trip ending away from one ending at home)
+    if (!C.me.base) { const n = {}; for (const d of Object.values(D)) if (d.legs?.length) n[d.legs[0].from] = (n[d.legs[0].from] || 0) + 1; C.me.base = Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || ""; }
     data.calSync = { on: true, last: new Date().toISOString(), days: Object.keys(D).length }; save(); cbPush(); logEvent("roster_saved", { days: Object.keys(D).length, from: "calendar" });
     hrMonth = null; renderHome(); msg(`✓ ${Object.keys(D).length} days from your calendar.`);
   } catch (e) {
@@ -2225,7 +2231,7 @@ document.addEventListener("click", e => { if (e.target.closest("[data-restore]")
 /* ---------- feedback (emailed via FormSubmit) ---------- */
 const FEEDBACK_TO = "t.d.szucs@gmail.com";
 // shown at the bottom of Profile, to tell which version a phone is running
-const APP_VERSION = "31 Oct 2026 · 61";
+const APP_VERSION = "1 Nov 2026 · 1";
 $("#fbForm").addEventListener("submit", async e => {
   e.preventDefault();
   const msg = $("#fbMsg").value.trim(), email = $("#fbEmail").value.trim(), st = $("#fbStatus");
