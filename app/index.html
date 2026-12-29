@@ -1734,11 +1734,12 @@ function renderTest(){
   const sims = F.filter(isSim).length, dates = F.map(f => f.date).filter(Boolean).sort();
   const t = m => m ? fmtMin(m) : "", cols = ["Date","Flt","From","Dep","To","Arr","Type","Reg","PIC name","Total","Night","IFR","PIC","COP","Dual","Instr","Ldg D","Ldg N","FSTD","FSTD type","Remarks"];
   const row = f => [fmtDate(f.date), f.flightNo, f.from, f.out, f.to, f.in, f.acType, f.reg, f.picName, t(f.total), t(f.night), t(f.ifr), t(f.pic), t(f.copilot), t(f.dual), t(f.instructor), f.ldgDay || "", f.ldgNight || "", t(f.fstdTime), f.fstdType || "", f.remarks || ""];
-  const num = new Set([9,10,11,12,13,14,15,16,17,18]);
+  const num = new Set([9,10,11,12,13,14,15,16,17,18]), chk = F.length ? easaCheck(res) : "", ok = chk.includes("Matches your PDF's own totals");
   box.innerHTML = `<div class="rephd"><h3 style="margin:0">Test import: ${esc(r.file_name)}</h3><button class="btn ghost small" type="button" data-tstclose>Close</button></div>
     <p class="hint" style="margin:4px 0 12px">Read with the app's own reader, as the pilot's import would be. Nothing is added to your logbook.</p>
     ${err ? `<div class="notice" style="border-color:var(--bad);margin:0 0 12px"><b style="color:var(--bad)">${esc(err)}</b></div>` : ""}
-    ${F.length ? `<div style="margin:0 0 6px"><b>${(F.length - sims).toLocaleString()} flights</b>${sims ? ` · ${sims} simulator session${sims === 1 ? "" : "s"}` : ""} · ${fmtDate(dates[0])} to ${fmtDate(dates[dates.length - 1])}${res.prev?.total ? ` · brought forward ${fmtHrs(res.prev.total)}` : ""}</div>${easaCheck(res) || '<div class="hint">This file prints no totals to check against.</div>'}` : ""}
+    ${F.length ? `<div style="margin:0 0 6px"><b>${(F.length - sims).toLocaleString()} flights</b>${sims ? ` · ${sims} simulator session${sims === 1 ? "" : "s"}` : ""} · ${fmtDate(dates[0])} to ${fmtDate(dates[dates.length - 1])}${res.prev?.total ? ` · brought forward ${fmtHrs(res.prev.total)}` : ""}</div>${chk || '<div class="hint">This file prints no totals to check against.</div>'}
+      ${r.status !== "done" ? `<div class="row-actions" style="margin:10px 0 0"><button class="btn small" type="button" data-tstok>Works now: email the pilot</button><span class="hint">${ok ? "It matches the file's own totals." : "Check the lines and pages below first: it doesn't match the file's totals, or the file has none."}</span></div>` : `<div class="hint" style="margin:8px 0 0">Marked as Works now${r.emailed_at ? `, pilot emailed ${fmtDate(r.emailed_at.slice(0, 10))}` : ""}.</div>`}` : ""}
     <div class="tstwrap" style="margin-top:14px">
       ${tst.doc ? `<div class="tstsrc"><div class="tstnav"><b>The file they sent</b><button class="btn ghost small" type="button" data-tstpg="-1">‹</button><span>page <input type="number" min="1" max="${tst.doc.numPages}" value="${tst.page}" data-tstgo style="width:70px"> of ${tst.doc.numPages}</span><button class="btn ghost small" type="button" data-tstpg="1">›</button></div><canvas id="tstCanvas"></canvas></div>`
         : tst.text != null ? `<div><b>The file they sent</b> (first lines)<pre class="tsttab" style="padding:8px;margin:6px 0 0;font-size:12px">${esc(tst.text.split(/\r?\n/).slice(0, 60).join("\n"))}</pre><p class="hint">Only PDFs can be test-read here; for this file press Download and import it on a test account.</p></div>` : ""}
@@ -1752,6 +1753,15 @@ async function drawTestPage(which){
   const exp = which === "exp", c = $(exp ? "#tstExpCanvas" : "#tstCanvas"), doc = exp ? tst?.exp : tst?.doc; if (!c || !doc) return;
   const pg = await doc.getPage(exp ? tst.epage : tst.page), v = pg.getViewport({ scale: 2 });
   c.width = v.width; c.height = v.height; await pg.render({ canvasContext: c.getContext("2d"), viewport: v }).promise;
+}
+// the file reads correctly: mark it Works now and open the email to the pilot (as Save on its card does)
+async function testWorks(){
+  const r = tst.r, u = { status: "done", updated_at: new Date().toISOString() };
+  if (!r.admin_note || r.status === "working") u.admin_note = "CrewBase Log can now read this file.";
+  const x = await Auth.db().from("file_reports").update(u).eq("id", r.id); if (x.error) return alert(x.error.message);
+  Object.assign(r, u); renderAdReps(); renderTest();
+  if (!r.emailed_at) await repMail(r);
+  renderTest();
 }
 async function testPdf(){
   const F = [...tst.res.flights].sort((a, b) => (a.date || "").localeCompare(b.date || "")), msg = $("#tstMsg"); msg.textContent = "Building…";
@@ -1779,6 +1789,7 @@ $("#adTest").addEventListener("click", e => {
   if (b.dataset.tstep) { tst.epage = Math.min(tst.exp.numPages, Math.max(1, tst.epage + +b.dataset.tstep)); $("[data-tstego]").value = tst.epage; drawTestPage("exp"); }
   if (b.hasAttribute("data-tstmore")) { tst.show = Infinity; renderTest(); }
   if (b.hasAttribute("data-tstpdf")) testPdf();
+  if (b.hasAttribute("data-tstok")) testWorks();
 });
 $("#adTest").addEventListener("change", e => {
   if (e.target.matches("[data-tstego]") && tst?.exp) { tst.epage = Math.min(tst.exp.numPages, Math.max(1, +e.target.value || 1)); e.target.value = tst.epage; return drawTestPage("exp"); }
