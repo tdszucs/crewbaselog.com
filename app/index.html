@@ -5162,14 +5162,18 @@ async function renderRouteMap(){
   const pts = A.map(a => a.ll); if (pts.length > 1) rMap.fitBounds(pts, { padding: [24, 24], maxZoom: 7 }); else if (pts.length) rMap.setView(pts[0], 6);
 }
 // the map underneath: satellite imagery with borders and place names (MapTiler "hybrid") with a key; without one, or if MapTiler
-// refuses it (no tile loads, several errors), OpenStreetMap
+// refuses it (no tile loads, several errors), Esri satellite imagery
 function mapTiles(){
   const osm = () => L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 12, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
-  const box = $("#routeMap"); if (!CONFIG.MAPTILER_KEY) { box.classList.remove("mt", "sat"); return osm(); }
+  // satellite photos without a key: Esri World Imagery, with borders and place names on top
+  const esri = () => { box.classList.add("mt", "sat"); const E = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+    return L.layerGroup([L.tileLayer(E + "World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 12, attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics" }),
+      L.tileLayer(E + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 12 })]); };
+  const box = $("#routeMap"); if (!CONFIG.MAPTILER_KEY) return esri();
   const t = L.tileLayer(`https://api.maptiler.com/maps/hybrid/{z}/{x}/{y}.jpg?key=${encodeURIComponent(CONFIG.MAPTILER_KEY)}`, { tileSize: 512, zoomOffset: -1, minZoom: 1, maxZoom: 12, crossOrigin: true,
     attribution: '<a href="https://www.maptiler.com/copyright/" target="_blank">&copy; MapTiler</a> <a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap contributors</a>' });
   let ok = 0, bad = 0; t.on("tileload", () => ok++);
-  t.on("tileerror", () => { if (++bad >= 4 && !ok && rMap?.hasLayer(t)) { console.warn("MapTiler tiles refused: OpenStreetMap instead"); rMap.removeLayer(t); box.classList.remove("mt", "sat"); osm().addTo(rMap); renderRouteMap(); } });
+  t.on("tileerror", () => { if (++bad >= 4 && !ok && rMap?.hasLayer(t)) { console.warn("MapTiler tiles refused: Esri satellite instead"); rMap.removeLayer(t); rMap._tiles = esri().addTo(rMap); renderRouteMap(); } });
   box.classList.add("mt", "sat"); return t;
 }
 const RM_FULL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
