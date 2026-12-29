@@ -5704,6 +5704,20 @@ const lbShowVal = (k, v) => { const t = lbKind(k); return t === "dur" ? (v ? fmt
 var LBB_SRC = [["block", "Block time (off-block to on-block)"], ["total", "Total time"], ["pic", "PIC time"], ["copilot", "Co-pilot time"], ["dual", "Dual time"], ["instructor", "Instructor time"], ["night", "Night time"], ["ifr", "IFR time"], ["fstdTime", "Simulator (FSTD) time"]];
 function lbBlock(f){ const m = s => /^\d{1,2}:\d{2}$/.test(s || "") ? +s.slice(0, -3) * 60 + +s.slice(-2) : null, a = m(f.out), b = m(f.in);
   return a == null || b == null ? (+f.total || 0) : (b - a + 1440) % 1440; }
+// the preview: the first changed flights on an EASA logbook page, as the PDF export would print them after the change
+async function lbBatchPage(k, ch){
+  const box = () => $("#lbbPage");
+  try {
+    if (!window.PDFLib) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js");
+    if (!window.pdfjsLib) { await loadScript(PDFJS + "pdf.min.js"); pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.js"; }
+    const rows = +$("#prRows")?.value || 14, F = ch.slice(0, rows).map(c => ({ ...c.f, [k]: c.b })).sort((a, b) => (a.date + a.out).localeCompare(b.date + b.out));
+    const keep = data.prev; let bytes; try { data.prev = null; bytes = await makeEasaPdf(F, rows); } finally { data.prev = keep; }
+    const doc = await pdfjsLib.getDocument({ data: bytes }).promise, n = doc.numPages, pg = await doc.getPage(n), v = pg.getViewport({ scale: 2 });
+    if (!box() || lbBatch.pending?.ch !== ch) return;
+    box().innerHTML = `<div class="hint" style="margin:0 0 6px">How ${ch.length > rows ? `the first ${rows} of these flights` : ch.length === 1 ? "this flight" : "these flights"} will look in your EASA logbook PDF after the change (sample page, totals of these lines only):</div><canvas style="width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fff"></canvas>`;
+    const c = box().querySelector("canvas"); c.width = v.width; c.height = v.height; await pg.render({ canvasContext: c.getContext("2d"), viewport: v }).promise;
+  } catch (x) { console.warn(x); if (box()) box().innerHTML = '<p class="hint">Couldn\'t draw the sample page.</p>'; }
+}
 function lbBatchForm(){
   const el = $("#lbBatch"); el.classList.remove("hidden");
   el.innerHTML = `<b>Change ${lbHits.length.toLocaleString()} flight${lbHits.length === 1 ? "" : "s"}</b> <span class="hint">(the ones matching your search and filters)</span>
@@ -5736,8 +5750,9 @@ $("#lbBatch").addEventListener("click", e => {
     if (!ch.length) return $("#lbbOut").innerHTML = '<p class="hint">Nothing would change: those flights already have that value.</p>';
     $("#lbbOut").innerHTML = `<div class="lbprev"><b>${label}</b> changes on <b>${ch.length.toLocaleString()} flight${ch.length === 1 ? "" : "s"}</b>${ch.length < lbHits.length ? ` (${(lbHits.length - ch.length).toLocaleString()} already have it)` : ""}:
       <table>${ch.slice(0, 8).map(c => `<tr><td>${esc(flightLabel(c.f))}</td><td>${esc(lbShowVal(k, c.a))}</td><td>→</td><td><b>${esc(lbShowVal(k, c.b))}</b></td></tr>`).join("")}</table>${ch.length > 8 ? `<div class="hint">…and ${(ch.length - 8).toLocaleString()} more</div>` : ""}</div>
-      <div class="row-actions" style="margin:0"><button class="btn small" type="button" id="lbbGo">Change ${ch.length.toLocaleString()} flight${ch.length === 1 ? "" : "s"}</button><button class="btn ghost small" type="button" id="lbbCancel">Cancel</button></div>`;
-    lbBatch.pending = { k, ch };
+      <div class="row-actions" style="margin:0"><button class="btn small" type="button" id="lbbGo">Change ${ch.length.toLocaleString()} flight${ch.length === 1 ? "" : "s"}</button><button class="btn ghost small" type="button" id="lbbCancel">Cancel</button></div>
+      <div id="lbbPage" style="margin:12px 0 0"><p class="hint">Drawing a sample EASA logbook page with the change…</p></div>`;
+    lbBatch.pending = { k, ch }; lbBatchPage(k, ch);
   }
   if (b.id === "lbbCancel") { lbBatch.pending = null; $("#lbbOut").innerHTML = ""; }
   if (b.id === "lbbGo" && lbBatch.pending) {
