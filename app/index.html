@@ -1864,6 +1864,7 @@ function enterApp(){
   // a reload on another page (a flight half entered, the phone switching apps) goes back there, not into the setup
   if (!data.onboarded && !data.flights.length && user.id !== "sample" && !(pages.includes(was) && was !== "overview")) openSetup();
   if (was === "logbook") resumeEdit();
+  if (was === "shared") setTimeout(takeShared, 300);
   SY = null; syncShow(""); delHold = false;
   if (syncOn()) { delHold = true; delCheck().then(pending => { if (pending) return; delHold = false; syncSeen = Date.now(); syncPull(); }); }
   // ask the browser to keep this site's data for good (Safari otherwise clears it after 7 days without a visit)
@@ -3549,6 +3550,13 @@ function busy(msg, kind = "import"){
   if (kind === "import") { dropAll.classList.add("reading"); $("#dropRd").textContent = msg; }
   busyT = setTimeout(() => busy(null, "any"), 90000);   // never left spinning
   return new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
+}
+// files shared to the app from the phone's Share menu (Android, installed app): the service worker keeps them, then they import here
+async function takeShared(){
+  try { const c = await caches.open("cbl-share"), reqs = await c.keys(), files = [];
+    for (const r of reqs) { const res = await c.match(r); files.push(new File([await res.blob()], decodeURIComponent(res.headers.get("x-name") || "shared-file"), { type: res.headers.get("content-type") || "" })); await c.delete(r); }
+    history.replaceState(null, "", "#import"); if (!files.length) return; tab("import"); await handleFiles(files); logEvent("share_import", files.length);
+  } catch (x) { console.warn(x); }
 }
 async function handleFiles(list){
   let files = [...(list || [])]; if (!files.length) return;

@@ -7,6 +7,12 @@
   "display": "standalone",
   "background_color": "#f7f8fa",
   "theme_color": "#0b3d5c",
+  "share_target": {
+    "action": "/app/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": { "title": "title", "text": "text", "files": [{ "name": "files", "accept": ["application/pdf", ".pdf", "text/csv", ".csv", "text/plain", ".txt", "application/json", ".json", "application/vnd.ms-excel", ".xls", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx", "text/html", ".html", "*/*"] }] }
+  },
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
