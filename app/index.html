@@ -5700,28 +5700,35 @@ $("#lbFiltRows").addEventListener("change", e => { const r = e.target.closest("[
   lbFiltRows(); renderLogbook(); });
 // batch edit: pick a field and its new value, see what changes, confirm
 const lbShowVal = (k, v) => { const t = lbKind(k); return t === "dur" ? (v ? fmtMin(v) : "–") : t === "date" ? (v ? fmtDate(v) : "–") : t === "num" ? String(v || 0) : (v ? String(v) : "–"); };
+// "same as": another time of the same flight, or its block time worked out from off-block and on-block
+var LBB_SRC = [["block", "Block time (off-block to on-block)"], ["total", "Total time"], ["pic", "PIC time"], ["copilot", "Co-pilot time"], ["dual", "Dual time"], ["instructor", "Instructor time"], ["night", "Night time"], ["ifr", "IFR time"], ["fstdTime", "Simulator (FSTD) time"]];
+function lbBlock(f){ const m = s => /^\d{1,2}:\d{2}$/.test(s || "") ? +s.slice(0, -3) * 60 + +s.slice(-2) : null, a = m(f.out), b = m(f.in);
+  return a == null || b == null ? (+f.total || 0) : (b - a + 1440) % 1440; }
 function lbBatchForm(){
   const el = $("#lbBatch"); el.classList.remove("hidden");
   el.innerHTML = `<b>Change ${lbHits.length.toLocaleString()} flight${lbHits.length === 1 ? "" : "s"}</b> <span class="hint">(the ones matching your search and filters)</span>
     <div class="lbfr" style="margin-top:8px"><select id="lbbK">${LBF_FIELDS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
-      <select id="lbbMode"><option value="set">set to</option><option value="replace">replace text</option><option value="clear">clear</option></select>
-      <input id="lbbFrom" placeholder="text to find" class="hidden"><input id="lbbV" placeholder="new value"><button class="btn ghost small" type="button" id="lbbPrev">Preview</button></div><div id="lbbOut"></div>`;
+      <select id="lbbMode"><option value="set">set to</option><option value="replace">replace text</option><option value="copy">same as</option><option value="clear">clear</option></select>
+      <input id="lbbFrom" placeholder="text to find" class="hidden"><select id="lbbSrc" class="hidden">${LBB_SRC.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><input id="lbbV" placeholder="new value"><button class="btn ghost small" type="button" id="lbbPrev">Preview</button></div><div id="lbbOut"></div>`;
   const sync = () => { const k = $("#lbbK").value, t = lbKind(k), m = $("#lbbMode").value;
-    $("#lbbMode").querySelector('[value="replace"]').disabled = t !== "text"; if (t !== "text" && m === "replace") $("#lbbMode").value = "set";
-    $("#lbbFrom").classList.toggle("hidden", $("#lbbMode").value !== "replace"); $("#lbbV").classList.toggle("hidden", $("#lbbMode").value === "clear");
+    $("#lbbMode").querySelector('[value="replace"]').disabled = t !== "text"; $("#lbbMode").querySelector('[value="copy"]').disabled = t !== "dur";
+    if ((t !== "text" && m === "replace") || (t !== "dur" && m === "copy")) $("#lbbMode").value = "set";
+    const M = $("#lbbMode").value; [...$("#lbbSrc").options].forEach(o => o.disabled = o.value === k); if ($("#lbbSrc").value === k) $("#lbbSrc").value = LBB_SRC.find(x => x[0] !== k)[0];
+    $("#lbbFrom").classList.toggle("hidden", M !== "replace"); $("#lbbSrc").classList.toggle("hidden", M !== "copy"); $("#lbbV").classList.toggle("hidden", M === "clear" || M === "copy");
     $("#lbbV").type = t === "date" ? "date" : "text"; $("#lbbV").placeholder = t === "dur" ? "H:MM" : t === "num" ? "0" : $("#lbbMode").value === "replace" ? "replace with" : "new value"; $("#lbbOut").innerHTML = ""; };
-  $("#lbbK").onchange = sync; $("#lbbMode").onchange = sync; $("#lbbV").oninput = $("#lbbFrom").oninput = () => $("#lbbOut").innerHTML = ""; sync();
+  $("#lbbK").onchange = sync; $("#lbbMode").onchange = sync; $("#lbbSrc").onchange = () => $("#lbbOut").innerHTML = ""; $("#lbbV").oninput = $("#lbbFrom").oninput = () => $("#lbbOut").innerHTML = ""; sync();
 }
 function lbBatchNew(f, k, mode, v, from){
   const t = lbKind(k);
   if (mode === "clear") return t === "text" || t === "date" ? "" : 0;
   if (mode === "replace") return String(f[k] ?? "").split(from).join(v);
+  if (mode === "copy") return v === "block" ? lbBlock(f) : (+f[v] || 0);
   let x = lbVal(k, v); if (["from", "to", "reg", "acType", "fstdType"].includes(k)) x = String(x).toUpperCase(); if (k === "acType") x = acTypeName(x); return x;
 }
 $("#lbBatchBtn").addEventListener("click", () => { if (!lbHits.length) return alert("No flights match: change the filters first."); lbBatchForm(); });
 $("#lbBatch").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
-  const k = $("#lbbK")?.value, mode = $("#lbbMode")?.value, v = $("#lbbV")?.value, from = $("#lbbFrom")?.value, label = LBF_FIELDS.find(x => x[0] === k)?.[1];
+  const k = $("#lbbK")?.value, mode = $("#lbbMode")?.value, v = mode === "copy" ? $("#lbbSrc").value : $("#lbbV")?.value, from = $("#lbbFrom")?.value, label = LBF_FIELDS.find(x => x[0] === k)?.[1];
   if (b.id === "lbbPrev") {
     if (mode === "replace" && !from) return $("#lbbOut").innerHTML = '<p style="color:var(--bad)">Type the text to find.</p>';
     if (mode === "set" && k === "date" && !v) return $("#lbbOut").innerHTML = '<p style="color:var(--bad)">Pick the new date.</p>';
