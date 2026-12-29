@@ -1774,8 +1774,11 @@ async function testWorks(){
 async function testPdf(){
   const F = [...tst.res.flights].sort((a, b) => (a.date || "").localeCompare(b.date || "")), msg = $("#tstMsg"); msg.textContent = "Building…";
   // the export reads the brought-forward totals from the logbook: lend it the file's for a moment
-  const keep = data.prev;
+  // and the pilot's name in place of yours: from the file, or their email; no signature, no licence or base of yours
+  const keep = data.prev, kp = data.profile, ks = data.signature;
+  const nm = (tst.res.owner || "").toLowerCase().replace(/\b\w/g, c => c.toUpperCase()) || tst.r.email || "";
   try {
+    data.profile = { ...kp, name: nm, email: tst.r.email || "", lic: "", type: "", auth: "", employer: "", location: "", phone: "", base: "", airline: "", regs: "" }; data.signature = null;
     if (!window.PDFLib) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js");
     data.prev = tst.res.prev || null;
     const bytes = await makeEasaPdf(F.map(xRemarks), +$("#prRows").value || 18);
@@ -1784,11 +1787,11 @@ async function testPdf(){
     tst.exp = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise; tst.epage = 1;
     $("#tstPdf").innerHTML = `<div class="tstnav"><button class="btn ghost small" type="button" data-tstep="-1">‹</button><span>page <input type="number" min="1" max="${tst.exp.numPages}" value="1" data-tstego style="width:70px"> of ${tst.exp.numPages}</span><button class="btn ghost small" type="button" data-tstep="1">›</button>
       <a class="btn ghost small" href="${tst.url}" download="test-${esc(tst.r.file_name.replace(/\.[^.]+$/, ""))}-easa.pdf">Download it</a></div><div class="tstsrc"><canvas id="tstExpCanvas"></canvas></div>
-      <p class="hint">Made with your profile's name and signature settings; the pilot's own copy uses theirs.</p>`;
+      <p class="hint">Made with the pilot's name from the file (or their email), unsigned; none of your profile goes on it.</p>`;
     drawTestPage("exp");
     msg.textContent = "";
   } catch (x) { console.error(x); msg.textContent = x.message || "Couldn't build the PDF."; }
-  finally { data.prev = keep; }
+  finally { data.prev = keep; data.profile = kp; data.signature = ks; }
 }
 $("#adTest").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b || !tst) return;
@@ -3176,7 +3179,7 @@ function parseSkylifeLogbook(pages){
   let owner = "";
   pages.forEach((pg, n) => {
     const W = pg.W, D = W.find(w => w.s === "DATE"), rt = W.find(w => w.s === "Running"), pt = W.find(w => w.s === "Page");
-    if (!owner) { const lb = W.find(w => w.s === "LOGBOOK:"); if (lb) owner = W.filter(w => Math.abs(w.y - lb.y) < 2 && w.x > lb.x).sort((a, b) => a.x - b.x).map(w => w.s).join(" ").toUpperCase(); }
+    if (!owner) { const lb = W.find(w => w.s === "LOGBOOK:"); if (lb) owner = W.filter(w => Math.abs(w.y - lb.y) < 2 && w.x > lb.x).sort((a, b) => a.x - b.x).map(w => w.s).join(" ").toUpperCase(); if (owner) out.owner = owner; }
     const dates = W.filter(w => /^\d{1,2}\/\d{1,2}$/.test(w.s) && w.c < D.x + D.w + 4 && w.y > D.y).sort((a, b) => a.y - b.y);
     const hTop = D.y - 16, hBot = dates.length ? dates[0].y - 2 : (pt || rt || { y: 1e9 }).y - 2;
     const H = W.filter(w => w.y > hTop && w.y < hBot), hx = s => H.filter(w => w.s === s).sort((a, b) => a.x - b.x);
