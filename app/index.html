@@ -429,8 +429,8 @@ td.r,th.r{text-align:right}
 .rmic{flex:none;width:38px;height:38px;border-radius:50%;display:grid;place-items:center}.rmic.dist{background:#fdf0d8;color:#b97a0e}.rmic.earth{background:#dcefff;color:#1f6fb2}.rmic.moon{background:#ebe7fb;color:#5b4bb7}.rmic.plane{background:#dff3e8;color:#1f8a4c}.rmic.apt{background:#fde3e1;color:#c0362c}
 @media (prefers-color-scheme: dark){.rmic{filter:saturate(.9)}.rmic.dist{background:#3a2c12}.rmic.earth{background:#14304a}.rmic.moon{background:#2a2450}.rmic.plane{background:#173826}.rmic.apt{background:#43201d}.rmic.dist{color:#f2b544}.rmic.earth{color:#7cc0ff}.rmic.moon{color:#b5a8ff}.rmic.plane{color:#6fd39a}.rmic.apt{color:#ff8f86}}
 .rmstats .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}.rmstats .v{font:500 18px "JetBrains Mono",monospace;margin-top:2px}
-.routemap{height:440px;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#aad3df;position:relative;z-index:0}
-@media (max-width:700px){.routemap{height:320px}.rmstats{grid-template-columns:1fr 1fr}.rmstats>div:first-child{grid-column:1 / -1}.rmic{width:32px;height:32px}.rmstats .v{font-size:16px}}
+.routemap{height:max(440px,calc(100vh - 150px));height:max(440px,calc(100dvh - 150px));border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#aad3df;position:relative;z-index:0}
+@media (max-width:700px){.routemap{height:max(320px,calc(100dvh - 190px))}.rmstats{grid-template-columns:1fr 1fr}.rmstats>div:first-child{grid-column:1 / -1}.rmic{width:32px;height:32px}.rmstats .v{font-size:16px}}
 @media (prefers-color-scheme: dark){.routemap{background:#1b2b36}.routemap:not(.mt) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}}
 .hlimhead{display:flex;justify-content:space-between;align-items:baseline;margin:0 0 6px}.linkbtn{background:none;border:0;color:var(--brand);font:600 13.5px Inter,sans-serif;cursor:pointer;padding:4px 0}
 .limrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}.limrow select{width:auto;flex:1 1 170px}.limrow input{width:84px}
