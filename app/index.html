@@ -2998,6 +2998,89 @@ function parseOnePageLogbook(pages){
   if (out.check) { out.check.ifr -= out.simIfr || 0; out.check.ldgDay -= out.simLdgDay || 0; out.check.ldgNight -= out.simLdgNight || 0; }
   return out.flights.length ? out : null;
 }
+/* SKYLiFE Pro logbook PDF: one landscape page per ten flights, each flight printed on two lines (DATE over its year,
+   FROM over TO, DEP over ARR, REG split over two lines, PIC over COP name); FLIGHT TIME (DAY NIGHT IFR TOTAL),
+   PILOT FUNCTION (P1 P1/S P2 DUAL INSTR EXAM SIM), X-COUNTRY, MULTI PILOT, SINGLE PILOT (S/E M/E) and LDG
+   (D N A/L O/L: an x in D or N marks a day or night sector, an x in O/L a landing the pilot made) on the line between.
+   "Page Totals:" and "Running Totals:" at the foot. Pages: [{ W: words { s, x, w, c, y top-down } }] */
+function parseSkylifeLogbook(pages){
+  const out = { flights: [], prev: null, check: null, classes: {} };
+  const dur = s => { const m = String(s || "").replace(/,/g, "").match(/^(\d+):(\d{2})$/); return m ? +m[1] * 60 + +m[2] : 0; };
+  const mark = ws => (ws || []).reduce((n, w) => n + (/^x$/i.test(w.s) ? 1 : /^\d+$/.test(w.s) ? +w.s : 0), 0);
+  const txt = ws => (ws || []).sort((a, b) => a.y - b.y > 2 ? 1 : b.y - a.y > 2 ? -1 : a.x - b.x).map(w => w.s).join(" ").trim();
+  const byLine = ws => { const L = []; for (const w of [...(ws || [])].sort((a, b) => a.y - b.y || a.x - b.x)) { const l = L.find(l => Math.abs(l.y - w.y) < 2); l ? l.w.push(w) : L.push({ y: w.y, w: [w] }); } return L.map(l => l.w.map(w => w.s).join(" ")); };
+  const ac = s => acTypeName(/^3\d\d$/.test(s) ? "A" + s : /^7\d7$/.test(s) ? "B" + s : s);
+  let owner = "";
+  pages.forEach((pg, n) => {
+    const W = pg.W, D = W.find(w => w.s === "DATE"), rt = W.find(w => w.s === "Running"), pt = W.find(w => w.s === "Page");
+    if (!owner) { const lb = W.find(w => w.s === "LOGBOOK:"); if (lb) owner = W.filter(w => Math.abs(w.y - lb.y) < 2 && w.x > lb.x).sort((a, b) => a.x - b.x).map(w => w.s).join(" ").toUpperCase(); }
+    const dates = W.filter(w => /^\d{1,2}\/\d{1,2}$/.test(w.s) && w.c < D.x + D.w + 4 && w.y > D.y).sort((a, b) => a.y - b.y);
+    const hTop = D.y - 16, hBot = dates.length ? dates[0].y - 2 : (pt || rt || { y: 1e9 }).y - 2;
+    const H = W.filter(w => w.y > hTop && w.y < hBot), hx = s => H.filter(w => w.s === s).sort((a, b) => a.x - b.x);
+    const day = hx("DAY")[0]; if (!day) return;
+    const p1 = hx("P1"), p1s = hx("P1/S"), multi = hx("MULTI")[0], ol = hx("O/L")[0], note = hx("NOTE")[0];
+    const num = [["day", day], ["night", hx("NIGHT")[0]], ["ifr", hx("IFR")[0]], ["total", hx("TOTAL")[0]], ["pic", p1[0]], ["picus", p1s[0]], ["copilot", hx("P2")[0]],
+      ["dual", hx("DUAL")[0]], ["instructor", hx("INSTR")[0]], ["exam", hx("EXAM")[0]], ["sim", hx("SIM")[0]], ["xc", p1[1]], ["xcs", p1s[1]],
+      ["mp", multi && { c: (() => { const p = H.find(w => w.s === "PILOT" && Math.abs(w.y - multi.y) < 2 && w.x > multi.x && w.x - multi.x < 40); return p ? (multi.x + p.x + p.w) / 2 : multi.c; })() }],
+      ["se", hx("S/E")[0]], ["me", hx("M/E")[0]], ["ld", hx("D")[0]], ["ln", hx("N")[0]], ["al", hx("A/L")[0]], ["ol", ol]].filter(x => x[1]);
+    const left = [["date", D], ["flightNo", hx("FLIGHT")[0]], ["route", hx("FROM")[0]], ["time", hx("DEP")[0]], ["reg", hx("REG")[0]], ["type", hx("TYPE")[0]], ["eng", hx("ENG")[0]], ["crew", hx("PIC")[0]]].filter(x => x[1]);
+    const remX = ol ? ol.x + ol.w + 8 : note ? note.x - 30 : 1e9, numX = day.x - 6; pg.remX = remX;
+    const col = w => {
+      if (w.x >= remX) return "remarks";
+      const C = w.x >= numX ? num : left; let b = C[0];
+      for (const k of C) if (Math.abs(k[1].c - w.c) < Math.abs(b[1].c - w.c)) b = k;
+      return b[0];
+    };
+    const stop = Math.min(...[pt, rt].filter(Boolean).map(w => w.y), 1e9) - 3;
+    const rows = dates.filter(d => d.y < stop).map(d => ({ y: d.y, c: {} }));
+    for (const w of W) {
+      if (w.y <= hBot || w.y >= stop) continue;
+      const r = rows.filter(r => w.y >= r.y - 2.5).pop(); if (!r || w.y - r.y > 16) continue;
+      (r.c[col(w)] ||= []).push(w);
+    }
+    const sorted = ws => [...(ws || [])].sort((a, b) => a.y - b.y);
+    for (const r of rows) {
+      const c = r.c, T = k => dur((c[k] || []).map(w => w.s).find(s => /^\d+:\d{2}$/.test(s)));
+      const dm = (c.date || []).map(w => w.s), d = dm.find(s => s.includes("/")), y = dm.find(s => /^\d{4}$/.test(s));
+      if (!d || !y) continue; const [dd, mm] = d.split("/").map(Number), date = iso(+y, mm, dd); if (!date) continue;
+      const route = sorted(c.route).map(w => w.s.toUpperCase()), time = sorted(c.time).map(w => w.s).filter(s => /^\d{1,2}:\d{2}$/.test(s)).map(s => s.padStart(5, "0"));
+      const crew = byLine(c.crew), sim = T("sim"), total = T("total"), remarks = txt(c.remarks);
+      if (sim && (!total || total === sim) && !T("day") && !T("night")) {
+        out.flights.push({ _pg: pg, _y: r.y, date, flightNo: "", from: "", to: "", out: "", off: "", on: "", in: "", acType: "", reg: "", picName: "", total: 0, pic: 0, copilot: 0, dual: 0, instructor: 0,
+          night: 0, ifr: 0, ldgDay: 0, ldgNight: 0, fstdTime: sim, fstdType: ac(txt(c.type).toUpperCase()), remarks: [txt(c.flightNo), route[0] || "", crew[0], remarks].filter(Boolean).join(" ") });
+        continue;
+      }
+      const own = mark(c.ol), night = mark(c.ln) && !mark(c.ld);
+      let picName = crew[0] || ""; if (owner && picName.toUpperCase() === owner) picName = "SELF";
+      const f = { date, flightNo: txt(c.flightNo), from: route[0] || "", to: route[1] || "", out: time[0] || "", off: "", on: "", in: time[1] || "",
+        acType: ac(txt(c.type).toUpperCase()), reg: sorted(c.reg).map(w => w.s).join("").toUpperCase(), picName,
+        total: sim && total === sim ? 0 : total - (sim || 0), pic: T("pic") + T("picus"), copilot: T("copilot"), dual: T("dual"), instructor: T("instructor") + T("exam"),
+        night: T("night"), ifr: T("ifr"), ldgDay: night ? 0 : own, ldgNight: night ? own : 0, remarks: [T("picus") ? "PIC(US)" : "", remarks].filter(Boolean).join(" ") };
+      const cls = T("mp") ? "MP" : T("me") ? "SPME" : T("se") ? "SPSE" : "";
+      if (cls) { f._cls = cls; if (f.acType) out.classes[f.acType] ||= cls; }
+      if (f.total || f.from) { f._pg = pg; f._y = r.y; out.flights.push(f); }
+    }
+    // the totals rows: values level with their label
+    const totals = lab => { if (!lab) return null; const g = {};
+      for (const w of W.filter(w => Math.abs(w.y - lab.y) < 3 && /^[\d,]+(:\d{2})?$/.test(w.s) && w.x > lab.x + 20 && w.x < remX)) (g[col(w)] ||= []).push(w.s);
+      const t = k => dur((g[k] || [])[0]), m = k => +((g[k] || [])[0] || 0);
+      return { se: t("se"), me: t("me"), mp: t("mp"), total: t("total") - t("sim"), night: t("night"), ifr: t("ifr"), pic: t("pic") + t("picus"), copilot: t("copilot"),
+        dual: t("dual"), instructor: t("instructor") + t("exam"), fstd: t("sim"), ldg: m("ol") }; };
+    const P = totals(pt), R = totals(rt);
+    if (!out.pages) { out.pages = 0; if (P && R) out.prev = Object.fromEntries(Object.keys(R).map(k => [k, R[k] - P[k]])); }
+    out.pages++;
+    if (R) out.check = R;
+    if (P) (out.pageChk ||= []).push([n + 1, P.total, out.flights.filter(f => f._pg === pg).reduce((s, f) => s + (f.total || 0), 0)]);
+  });
+  if (!out.flights.length) return null;
+  // landings: the PDF counts them in one O/L column; split into day and night as read
+  const split = o => { if (!o) return o; const { ldg, ...r } = o; return { ...r, ldgDay: ldg, ldgNight: 0 }; };
+  const rd = out.flights.reduce((s, f) => s + (f.ldgDay || 0), 0), rn = out.flights.reduce((s, f) => s + (f.ldgNight || 0), 0);
+  if (out.check) { out.check = split(out.check); if (rd + rn + (out.prev?.ldg || 0) === out.check.ldgDay) { out.check.ldgDay = rd + (out.prev?.ldg || 0); out.check.ldgNight = rn; } }
+  if (out.prev) { out.prev = split(out.prev); if (!Object.values(out.prev).some(Boolean)) out.prev = null; }
+  delete out.pages;
+  return out;
+}
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const PDF_HEADS = new Set(["DATE", "DEPARTURE", "ARRIVAL", "PLACE", "TIME", "AIRCRAFT", "MAKE,", "REGISTRATION", "MULTI-PILOT", "TOTAL", "NAME", "TAKEOFFS",
   "LANDINGS", "THIS", "PREVIOUS", "NIGHT", "IFR", "CO-PILOT", "DUAL", "INSTRUCTOR", "REMARKS", "FUNCTION", "TYPE"]);
@@ -3071,6 +3154,9 @@ async function parseEasaLogbookPDF(buf){
     const has = s => W.some(w => w.s === s);
     pages.push({ W, kind: has("DEPARTURE") && has("ARRIVAL") ? "L" : (has("REMARKS") || has("FUNCTION")) && has("NIGHT") ? "R" : "", pg, h, imgs: await pdfPageImages(pg, h) });
   }
+  // SKYLiFE Pro: each flight on two lines of one landscape page, LDG columns D N A/L O/L
+  const sky = pages.filter(p => ["DATE", "ROUTE", "COP", "O/L", "P1/S"].every(s => p.W.some(w => w.s === s)));
+  if (sky.length) { const r = parseSkylifeLogbook(sky); if (r) { await pdfSigs(r, sky); return r; } }
   // the whole line on one page (Flylog EASA / JAR-FCL PDF): its own reader
   const one = pages.filter(p => p.kind === "L" && p.W.filter(w => w.s === "PLACE").length >= 2 && p.W.some(w => w.s === "COP") && p.W.some(w => w.s === "INSTR"));
   if (one.length) { const r = parseOnePageLogbook(one); if (r) await pdfSigs(r, one); return r; }
