@@ -600,6 +600,7 @@ dialog.kofi iframe{display:block;width:100%;height:min(690px,calc(100dvh - 150px
     <div data-p="overview">
       <h2 id="hello">Welcome</h2>
       <p class="lead">Your logbook, saved in your account and on this device.</p>
+      <div class="notice hidden" id="homeInbox" style="margin:0 0 14px"></div>
       <div id="homeTop"></div>
       <div id="homeDash"></div>
       <div id="setupNotice" class="notice hidden"></div>
@@ -687,8 +688,12 @@ dialog.kofi iframe{display:block;width:100%;height:min(690px,calc(100dvh - 150px
     <!-- your data: import + export -->
     <div data-p="import" class="hidden">
       <h2>Your data</h2>
-      <p class="lead">Add your hours, drop your files, download your logbook. Files are read in your browser: the files themselves are never uploaded.</p>
+      <p class="lead">Add your hours, drop your files, download your logbook. Files are read in your browser: the files themselves are never uploaded (files you email in are held privately until you import them).</p>
+      <div class="notice hidden" id="inboxNote" style="margin:0 0 14px"></div>
 
+      <div class="card hidden" id="mailCard"><h3>Import by email</h3>
+        <p class="hint" style="margin:0 0 10px">Forward your AIMS / eCrew report (or any logbook file) to your private address. It waits here until you import it on your device, then it's deleted; anything not imported goes after 30 days.</p>
+        <div id="mailAddr"></div></div>
       <div class="card" id="allCard">
         <div class="notice hidden" id="nextDrop" style="margin:0 0 12px"><b>✓ Your profile is set up.</b> Next, your logbook: drop your past logbook, your airline export or your roster here. Not sure which file? Open What can I drop here? below. No logbook yet? <a href="#" data-go="add">Add your first flight</a>.</div>
         <h3>Drop your files</h3>
@@ -1865,6 +1870,7 @@ function enterApp(){
   if (!data.onboarded && !data.flights.length && user.id !== "sample" && !(pages.includes(was) && was !== "overview")) openSetup();
   if (was === "logbook") resumeEdit();
   if (was === "shared") setTimeout(takeShared, 300);
+  setTimeout(() => renderMailCard().catch(() => {}), 1500);
   SY = null; syncShow(""); delHold = false;
   if (syncOn()) { delHold = true; delCheck().then(pending => { if (pending) return; delHold = false; syncSeen = Date.now(); syncPull(); }); }
   // ask the browser to keep this site's data for good (Safari otherwise clears it after 7 days without a visit)
@@ -3551,6 +3557,38 @@ function busy(msg, kind = "import"){
   busyT = setTimeout(() => busy(null, "any"), 90000);   // never left spinning
   return new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
 }
+/* Import by email: log-<token>@in.crewbaselog.com; the server keeps the attachments in a private inbox, imported and deleted here */
+const MAIL_DOMAIN = "in.crewbaselog.com";
+let inboxRows = [];
+async function renderMailCard(){
+  const db = Auth.db?.(); if (!db || !user || user.id === "sample") return; $("#mailCard").classList.remove("hidden");
+  const { data: a } = await db.from("import_addresses").select("token").maybeSingle();
+  $("#mailAddr").innerHTML = a ? `<div class="row-actions" style="margin:0;flex-wrap:wrap"><code class="mono" style="font-size:15px;overflow-wrap:anywhere">log-${esc(a.token)}@${MAIL_DOMAIN}</code>
+      <button class="btn small" type="button" data-mail="copy">Copy</button><button class="btn ghost small" type="button" data-mail="new">New address</button></div>
+      <p class="hint" style="margin:8px 0 0">Keep it private: anyone with it can send files to your inbox here (you still choose what to import). <b>New address</b> stops the old one.</p>`
+    : `<button class="btn small" type="button" data-mail="new">Get my import address</button>`;
+  checkInbox();
+}
+async function checkInbox(){
+  const db = Auth.db?.(); if (!db || !user || user.id === "sample") return;
+  const { data } = await db.from("inbox_files").select("id,path,file_name,received_at,subject").order("received_at"); inboxRows = data || [];
+  const n = inboxRows.length, el = $("#inboxNote"); el.classList.toggle("hidden", !n);
+  if (n) el.innerHTML = `<b>${n === 1 ? "1 file" : n + " files"} arrived by email</b> <span class="hint">${inboxRows.map(r => esc(r.file_name)).join(", ")}</span>
+    <div class="row-actions" style="margin:8px 0 0"><button class="btn small" type="button" data-mail="import">Import</button><button class="btn ghost small" type="button" data-mail="drop">Delete</button></div>`;
+  const hb = $("#homeInbox"); if (hb) { hb.classList.toggle("hidden", !n); hb.innerHTML = n ? `<b>${n === 1 ? "1 file" : n + " files"} arrived by email.</b> <a href="#" data-go="import">Import now</a>` : ""; }
+}
+async function inboxDrop(rows){ const db = Auth.db(); if (!rows.length) return; await db.storage.from("inbox").remove(rows.map(r => r.path)); await db.from("inbox_files").delete().in("id", rows.map(r => r.id)); }
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-mail]"); if (!b) return; e.preventDefault(); const db = Auth.db(), k = b.dataset.mail;
+  try {
+    if (k === "new") { if (b.textContent.startsWith("New") && !confirm("Make a new address? The old one stops working.")) return; const { error } = await db.rpc("new_import_address"); if (error) throw error; logEvent("mail_address"); renderMailCard(); }
+    else if (k === "copy") { await navigator.clipboard.writeText(b.parentElement.querySelector("code").textContent); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); }
+    else if (k === "drop") { if (!confirm("Delete these emailed files without importing them?")) return; await inboxDrop(inboxRows); checkInbox(); }
+    else if (k === "import") { const rows = inboxRows.slice(), files = [];
+      for (const r of rows) { const { data, error } = await db.storage.from("inbox").download(r.path); if (!error && data) files.push(new File([data], r.file_name, { type: data.type })); }
+      await inboxDrop(rows); checkInbox(); tab("import"); if (files.length) { await handleFiles(files); logEvent("mail_import", files.length); } }
+  } catch (x) { console.warn(x); alert(x.message || "That didn't work. Try again."); }
+});
 // files shared to the app from the phone's Share menu (Android, installed app): the service worker keeps them, then they import here
 async function takeShared(){
   try { const c = await caches.open("cbl-share"), reqs = await c.keys(), files = [];
