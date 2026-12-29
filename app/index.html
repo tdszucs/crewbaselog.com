@@ -476,6 +476,8 @@ td.r,th.r{text-align:right}
 .rephd{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;word-break:break-all}
 .repctl{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;margin-top:8px}
 .repctl select{width:auto}
+.lbfr{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px}.lbfr select,.lbfr input{width:auto;flex:0 1 auto;min-width:0}.lbfr input{flex:1 1 140px;max-width:260px}
+.lbprev{font-size:13px;margin:8px 0}.lbprev table{width:auto;border-collapse:collapse}.lbprev td{padding:2px 10px 2px 0;border:0}
 .tstwrap{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 .tstsrc canvas{width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
 .tstnav{display:flex;gap:8px;align-items:center;margin:0 0 8px;flex-wrap:wrap}
@@ -855,7 +857,10 @@ dialog.kofi iframe{display:block;width:100%;height:min(690px,calc(100dvh - 150px
           <div class="row-actions" style="margin:4px 0 0"><button class="btn small" type="submit">Save flight</button><button class="btn ghost small" type="button" id="lbEditCancel">Cancel</button><button class="btn danger small" type="button" id="lbEditDel">Delete flight</button><span class="err" id="lbEditErr" style="margin:0"></span></div>
         </form>
         <p id="lbMsg" class="hint" style="margin:0 0 8px"></p>
-        <div class="row-actions" style="margin:0 0 14px;align-items:center"><div class="field" style="max-width:340px;flex:1 1 220px;margin:0"><input id="lbSearch" type="search" placeholder="Search date, flight, airport, registration…" aria-label="Search flights"></div><select id="lbYear" aria-label="Year" style="width:auto;flex:none"></select><select id="lbType" aria-label="Aircraft type" style="width:auto;flex:none"></select><button class="btn ghost small" type="button" data-restore>Restore backup</button></div>
+        <div class="row-actions" style="margin:0 0 14px;align-items:center"><div class="field" style="max-width:340px;flex:1 1 220px;margin:0"><input id="lbSearch" type="search" placeholder="Search date, flight, airport, registration…" aria-label="Search flights"></div><select id="lbYear" aria-label="Year" style="width:auto;flex:none"></select><select id="lbType" aria-label="Aircraft type" style="width:auto;flex:none"></select><button class="btn ghost small" type="button" id="lbFiltBtn">Filters</button><button class="btn ghost small" type="button" data-restore>Restore backup</button></div>
+        <div id="lbFilt" class="notice hidden" style="margin:0 0 14px"><div id="lbFiltRows"></div>
+          <div class="row-actions" style="margin:8px 0 0"><button class="btn ghost small" type="button" id="lbFiltAdd">+ Add a filter</button><button class="btn ghost small" type="button" id="lbFiltClear">Clear filters</button><button class="btn small" type="button" id="lbBatchBtn">Edit the matching flights…</button></div>
+          <div id="lbBatch" class="hidden" style="margin:12px 0 0;padding:12px 0 0;border-top:1px solid var(--line)"></div></div>
         <div class="tablewrap" id="lbTable"></div>
         <p class="hint" id="lbMore"></p>
       </div>
@@ -5424,14 +5429,15 @@ function renderLogbook(){
   const fill = (sel, all, list) => { const cur = sel.value; sel.innerHTML = `<option value="">${all}</option>` + list.map(v => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join(""); if (!list.includes(cur)) sel.value = ""; };
   fill($("#lbYear"), "All years", [...new Set(F.map(f => f.date.slice(0, 4)))].sort().reverse());
   fill($("#lbType"), "All types", [...new Set(F.map(f => isSim(f) ? "Simulator" : f.acType).filter(Boolean))].sort());
-  const yr = $("#lbYear").value, ty = $("#lbType").value;
-  const hits = F.map((f, i) => ({ f, i })).filter(({ f }) => (!yr || f.date.startsWith(yr)) && (!ty || (isSim(f) ? "Simulator" : f.acType) === ty) &&
+  const yr = $("#lbYear").value, ty = $("#lbType").value, fx = lbFilterFn();
+  const hits = F.map((f, i) => ({ f, i })).filter(({ f }) => (!yr || f.date.startsWith(yr)) && (!ty || (isSim(f) ? "Simulator" : f.acType) === ty) && fx(f) &&
     (!q || [fmtDate(f.date), f.date, f.flightNo, f.from, f.to, f.acType, f.reg, f.picName, f.remarks].join(" ").toLowerCase().includes(q)));
   const rows = hits.slice(-100).reverse();
   $("#lbTable").innerHTML = !F.length ? '<p class="hint" style="padding:16px;margin:0">No flights yet. <a href="#" data-go="import">Import some</a>.</p>' :
     !hits.length ? '<p class="hint" style="padding:16px;margin:0">No flights match your search.</p>' : lbCards(rows, hits) +
     `<table class="lbwide"><thead><tr><th>Date</th><th>Flight</th><th>From</th><th>To</th><th>Out</th><th>In</th><th>Type</th><th>Reg</th><th>PIC</th><th class="r">Total</th><th class="r">Night</th><th class="r">Ldg</th><th></th></tr></thead><tbody>` +
     rows.map(({ f, i }) => `<tr><td>${fmtDate(f.date)}</td><td>${isSim(f) ? `<span class="tag">FSTD</span> ${esc(f.fstdType || "")}` : esc(f.flightNo)}</td><td>${esc(f.from)}</td><td>${esc(f.to)}</td><td>${f.out}</td><td>${f.in}</td><td>${esc(f.acType)}</td><td>${esc(f.reg)}</td><td>${esc(f.picName)}${f.remarkSig ? ' <span title="Signed">✍</span>' : ""}</td><td class="r">${fmtMin(isSim(f) ? f.fstdTime : f.total)}</td><td class="r">${f.night?fmtMin(f.night):""}</td><td class="r">${(f.ldgDay+f.ldgNight)||""}</td><td class="r" style="white-space:nowrap"><button class="rowbtn" type="button" data-edit="${i}">Edit</button><button class="rowbtn del" type="button" data-fdel="${i}" title="Delete this flight">Delete</button></td></tr>`).join("") + "</tbody></table>";
+  lbHits = hits.map(h => h.f); $("#lbBatchBtn").textContent = `Edit the ${hits.length.toLocaleString()} matching flight${hits.length === 1 ? "" : "s"}…`; $("#lbFiltBtn").textContent = lbFilters.length ? `Filters (${lbFilters.length})` : "Filters";
   $("#lbMore").textContent = hits.length > 100 ? `Showing the latest 100 of ${hits.length.toLocaleString()} ${q ? "matching " : ""}flights.${q ? "" : " Search to find older ones."}` : "";
 }
 /* one flight at a time: edit or delete */
@@ -5656,6 +5662,94 @@ function lbShow(i, card){
     <div class="fl-btns" style="margin-top:10px"><button class="btn small" type="button" data-doedit="${i}">Edit flight</button><button class="btn ghost small" type="button" data-dpage="${i}">Logbook page preview</button></div>
     <div class="ldpage hidden"></div></div>`);
 }
+/* Logbook: filter by any field, then change one field on every matching flight (after a preview and a confirmation, with undo) */
+var LBF_FIELDS = [...FIELDS.map(([k, l]) => [k, l]), ["fstdType", "Simulator (FSTD) type"], ["fstdTime", "Simulator (FSTD) time"]];
+var lbKind = k => k === "date" ? "date" : [...LB_DUR, "fstdTime"].includes(k) ? "dur" : k.startsWith("ldg") ? "num" : "text";
+var LBF_OPS = { text: [["has", "contains"], ["is", "is"], ["not", "is not"], ["empty", "is empty"], ["set", "is not empty"]],
+  date: [["is", "on"], ["gte", "on or after"], ["lte", "on or before"]], dur: [["is", "="], ["gt", "more than"], ["lt", "less than"], ["empty", "is zero"], ["set", "is not zero"]],
+  num: [["is", "="], ["gt", "more than"], ["lt", "less than"], ["empty", "is zero"], ["set", "is not zero"]] };
+var lbFilters = [], lbHits = [], lbUndo = null;
+var lbVal = (k, s) => { const t = lbKind(k); return t === "dur" ? parseDur(s) : t === "num" ? (+s || 0) : String(s ?? "").trim(); };
+function lbFilterFn(){
+  const fs = lbFilters.filter(x => x.k && (["empty", "set"].includes(x.op) || String(x.v).trim() !== ""));
+  if (!fs.length) return () => true;
+  return f => fs.every(({ k, op, v }) => {
+    const t = lbKind(k), a = f[k], b = lbVal(k, v);
+    if (t === "text") { const x = String(a ?? "").toLowerCase(), y = String(b).toLowerCase();
+      return op === "has" ? x.includes(y) : op === "is" ? x === y : op === "not" ? x !== y : op === "empty" ? !x : !!x; }
+    if (t === "date") { const d = String(a || ""); return op === "is" ? d === b : op === "gte" ? d >= b : d <= b; }
+    const n = +a || 0; return op === "is" ? n === b : op === "gt" ? n > b : op === "lt" ? n < b : op === "empty" ? !n : !!n;
+  });
+}
+function lbFiltRows(){
+  $("#lbFiltRows").innerHTML = lbFilters.map((x, i) => { const t = lbKind(x.k), ops = LBF_OPS[t], noVal = ["empty", "set"].includes(x.op);
+    return `<div class="lbfr" data-fi="${i}"><select data-fk>${LBF_FIELDS.map(([k, l]) => `<option value="${k}"${k === x.k ? " selected" : ""}>${l}</option>`).join("")}</select>
+      <select data-fo>${ops.map(([o, l]) => `<option value="${o}"${o === x.op ? " selected" : ""}>${l}</option>`).join("")}</select>
+      ${noVal ? "" : `<input data-fv ${t === "date" ? 'type="date"' : `placeholder="${t === "dur" ? "H:MM" : t === "num" ? "0" : "value"}"`} value="${esc(String(x.v ?? ""))}">`}
+      <button class="btn ghost small" type="button" data-fdel aria-label="Remove this filter">✕</button></div>`; }).join("") ||
+    '<p class="hint" style="margin:0 0 6px">No filters yet: add one, e.g. Aircraft type is 350, or Remarks contains “sim”.</p>';
+}
+$("#lbFiltBtn").addEventListener("click", () => { const el = $("#lbFilt"); el.classList.toggle("hidden"); if (!el.classList.contains("hidden") && !lbFilters.length) { lbFilters.push({ k: "acType", op: "is", v: "" }); } lbFiltRows(); });
+$("#lbFiltAdd").addEventListener("click", () => { lbFilters.push({ k: "from", op: "is", v: "" }); lbFiltRows(); });
+$("#lbFiltClear").addEventListener("click", () => { lbFilters = []; lbFiltRows(); $("#lbBatch").classList.add("hidden"); renderLogbook(); });
+$("#lbFiltRows").addEventListener("click", e => { const b = e.target.closest("[data-fdel]"); if (!b) return; lbFilters.splice(+b.closest("[data-fi]").dataset.fi, 1); lbFiltRows(); renderLogbook(); });
+$("#lbFiltRows").addEventListener("input", e => { const r = e.target.closest("[data-fi]"); if (!r || !e.target.matches("[data-fv]")) return; lbFilters[+r.dataset.fi].v = e.target.value; renderLogbook(); });
+$("#lbFiltRows").addEventListener("change", e => { const r = e.target.closest("[data-fi]"); if (!r) return; const x = lbFilters[+r.dataset.fi];
+  if (e.target.matches("[data-fk]")) { x.k = e.target.value; x.op = LBF_OPS[lbKind(x.k)][0][0]; x.v = ""; }
+  if (e.target.matches("[data-fo]")) x.op = e.target.value;
+  lbFiltRows(); renderLogbook(); });
+// batch edit: pick a field and its new value, see what changes, confirm
+const lbShowVal = (k, v) => { const t = lbKind(k); return t === "dur" ? (v ? fmtMin(v) : "–") : t === "date" ? (v ? fmtDate(v) : "–") : t === "num" ? String(v || 0) : (v ? String(v) : "–"); };
+function lbBatchForm(){
+  const el = $("#lbBatch"); el.classList.remove("hidden");
+  el.innerHTML = `<b>Change ${lbHits.length.toLocaleString()} flight${lbHits.length === 1 ? "" : "s"}</b> <span class="hint">(the ones matching your search and filters)</span>
+    <div class="lbfr" style="margin-top:8px"><select id="lbbK">${LBF_FIELDS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
+      <select id="lbbMode"><option value="set">set to</option><option value="replace">replace text</option><option value="clear">clear</option></select>
+      <input id="lbbFrom" placeholder="text to find" class="hidden"><input id="lbbV" placeholder="new value"><button class="btn ghost small" type="button" id="lbbPrev">Preview</button></div><div id="lbbOut"></div>`;
+  const sync = () => { const k = $("#lbbK").value, t = lbKind(k), m = $("#lbbMode").value;
+    $("#lbbMode").querySelector('[value="replace"]').disabled = t !== "text"; if (t !== "text" && m === "replace") $("#lbbMode").value = "set";
+    $("#lbbFrom").classList.toggle("hidden", $("#lbbMode").value !== "replace"); $("#lbbV").classList.toggle("hidden", $("#lbbMode").value === "clear");
+    $("#lbbV").type = t === "date" ? "date" : "text"; $("#lbbV").placeholder = t === "dur" ? "H:MM" : t === "num" ? "0" : $("#lbbMode").value === "replace" ? "replace with" : "new value"; $("#lbbOut").innerHTML = ""; };
+  $("#lbbK").onchange = sync; $("#lbbMode").onchange = sync; $("#lbbV").oninput = $("#lbbFrom").oninput = () => $("#lbbOut").innerHTML = ""; sync();
+}
+function lbBatchNew(f, k, mode, v, from){
+  const t = lbKind(k);
+  if (mode === "clear") return t === "text" || t === "date" ? "" : 0;
+  if (mode === "replace") return String(f[k] ?? "").split(from).join(v);
+  let x = lbVal(k, v); if (["from", "to", "reg", "acType", "fstdType"].includes(k)) x = String(x).toUpperCase(); if (k === "acType") x = acTypeName(x); return x;
+}
+$("#lbBatchBtn").addEventListener("click", () => { if (!lbHits.length) return alert("No flights match: change the filters first."); lbBatchForm(); });
+$("#lbBatch").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const k = $("#lbbK")?.value, mode = $("#lbbMode")?.value, v = $("#lbbV")?.value, from = $("#lbbFrom")?.value, label = LBF_FIELDS.find(x => x[0] === k)?.[1];
+  if (b.id === "lbbPrev") {
+    if (mode === "replace" && !from) return $("#lbbOut").innerHTML = '<p style="color:var(--bad)">Type the text to find.</p>';
+    if (mode === "set" && k === "date" && !v) return $("#lbbOut").innerHTML = '<p style="color:var(--bad)">Pick the new date.</p>';
+    const ch = lbHits.map(f => ({ f, a: f[k], b: lbBatchNew(f, k, mode, v, from) })).filter(c => (c.a ?? "") !== (c.b ?? "") && !(!c.a && !c.b));
+    if (!ch.length) return $("#lbbOut").innerHTML = '<p class="hint">Nothing would change: those flights already have that value.</p>';
+    $("#lbbOut").innerHTML = `<div class="lbprev"><b>${label}</b> changes on <b>${ch.length.toLocaleString()} flight${ch.length === 1 ? "" : "s"}</b>${ch.length < lbHits.length ? ` (${(lbHits.length - ch.length).toLocaleString()} already have it)` : ""}:
+      <table>${ch.slice(0, 8).map(c => `<tr><td>${esc(flightLabel(c.f))}</td><td>${esc(lbShowVal(k, c.a))}</td><td>→</td><td><b>${esc(lbShowVal(k, c.b))}</b></td></tr>`).join("")}</table>${ch.length > 8 ? `<div class="hint">…and ${(ch.length - 8).toLocaleString()} more</div>` : ""}</div>
+      <div class="row-actions" style="margin:0"><button class="btn small" type="button" id="lbbGo">Change ${ch.length.toLocaleString()} flight${ch.length === 1 ? "" : "s"}</button><button class="btn ghost small" type="button" id="lbbCancel">Cancel</button></div>`;
+    lbBatch.pending = { k, ch };
+  }
+  if (b.id === "lbbCancel") { lbBatch.pending = null; $("#lbbOut").innerHTML = ""; }
+  if (b.id === "lbbGo" && lbBatch.pending) {
+    const { k, ch } = lbBatch.pending; lbBatch.pending = null;
+    if (!confirm(`Change ${LBF_FIELDS.find(x => x[0] === k)[1]} on ${ch.length.toLocaleString()} flights? You can undo it straight after.`)) return;
+    lbUndo = { k, list: ch.map(c => [c.f, c.a]) };
+    for (const c of ch) c.f[k] = c.b;
+    if (k === "date" || k === "out") data.flights.sort((a, b) => (a.date + a.out).localeCompare(b.date + b.out));
+    logEvent("batch_edit", { field: k, n: ch.length });
+    save(); renderLogbook();
+    $("#lbbOut").innerHTML = `<p><b style="color:var(--ok)">✓ Changed ${ch.length.toLocaleString()} flight${ch.length === 1 ? "" : "s"}.</b> <button class="btn ghost small" type="button" id="lbbUndo">Undo</button></p>`;
+  }
+  if (b.id === "lbbUndo" && lbUndo) {
+    for (const [f, a] of lbUndo.list) f[lbUndo.k] = a;
+    if (lbUndo.k === "date" || lbUndo.k === "out") data.flights.sort((a, b) => (a.date + a.out).localeCompare(b.date + b.out));
+    lbUndo = null; save(); renderLogbook(); $("#lbbOut").innerHTML = '<p class="hint">Undone: those flights are back as they were.</p>';
+  }
+});
+function lbBatch(){}
 $("#lbSearch").addEventListener("input", renderLogbook); $("#lbYear").addEventListener("change", renderLogbook); $("#lbType").addEventListener("change", renderLogbook);
 $("#lbEditCancel").addEventListener("click", () => { dropEditDraft(); lbCloseEdit(); });
 $("#lbEditDel").addEventListener("click", () => lbDelete(data.flights.indexOf(lbEditing)));
