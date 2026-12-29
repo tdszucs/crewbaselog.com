@@ -1778,7 +1778,7 @@ async function testPdf(){
   try {
     if (!window.PDFLib) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js");
     data.prev = tst.res.prev || null;
-    const bytes = await makeEasaPdf(F, +$("#prRows").value || 18);
+    const bytes = await makeEasaPdf(F.map(xRemarks), +$("#prRows").value || 18);
     if (tst.url) URL.revokeObjectURL(tst.url);
     tst.url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
     tst.exp = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise; tst.epage = 1;
@@ -2647,6 +2647,14 @@ const XPRESETS = [
   ["SACAA", "SACAA (South Africa)", ["picus", "examiner", "xc", "actualInst", "simInst", "toDay", "toNight"]],
   ["AIRLINE", "Airline extras (add to any)", ["relief", "examiner", "autoland"]]
 ];
+// the printed logbooks keep their layout: extra columns go in the remarks, short ("XC 3:00 · APP 2 ILS")
+const XSHORT = { picus: "PICUS", solo: "SOLO", safety: "SAFETY PILOT", relief: "RELIEF", examiner: "EXAM", xc: "XC", actualInst: "ACT INST", simInst: "SIM INST", nvg: "NVG", toDay: "T/O DAY", toNight: "T/O NIGHT", approaches: "APP", holds: "HOLD", autoland: "AUTOLAND" };
+function xRemarks(f){
+  const x = XFIELDS.filter(([k]) => f[k] && !(k === "approachTypes")).filter(([k]) => !(k === "picus" && /\bPIC\s*\(?\s*US\s*\)?|\bPICUS\b/i.test(f.remarks || "")))
+    .map(([k, , t]) => `${XSHORT[k]} ${t === "dur" ? fmtMin(f[k]) : f[k]}${k === "approaches" && f.approachTypes ? " " + f.approachTypes : ""}`);
+  if (f.approachTypes && !f.approaches) x.push(f.approachTypes);
+  return x.length ? { ...f, remarks: [f.remarks, x.join(" · ")].filter(Boolean).join(" · ") } : f;
+}
 const xOn = () => (data?.profile?.extra || []).filter(k => XFIELDS.some(x => x[0] === k));
 const xField = k => XFIELDS.find(x => x[0] === k);
 const xKindOf = k => xField(k)?.[2];
@@ -5776,7 +5784,7 @@ async function lbBatchPage(k, ch){
     if (!window.PDFLib) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js");
     if (!window.pdfjsLib) { await loadScript(PDFJS + "pdf.min.js"); pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.js"; }
     const rows = +$("#prRows")?.value || 14, F = ch.slice(0, rows).map(c => ({ ...c.f, [k]: c.b })).sort((a, b) => (a.date + a.out).localeCompare(b.date + b.out));
-    const keep = data.prev; let bytes; try { data.prev = null; bytes = await makeEasaPdf(F, rows); } finally { data.prev = keep; }
+    const keep = data.prev; let bytes; try { data.prev = null; bytes = await makeEasaPdf(F.map(xRemarks), rows); } finally { data.prev = keep; }
     const doc = await pdfjsLib.getDocument({ data: bytes }).promise, n = doc.numPages, pg = await doc.getPage(n), v = pg.getViewport({ scale: 2 });
     if (!box() || lbBatch.pending?.ch !== ch) return;
     box().innerHTML = `<div class="hint" style="margin:0 0 6px">How ${ch.length > rows ? `the first ${rows} of these flights` : ch.length === 1 ? "this flight" : "these flights"} will look in your EASA logbook PDF after the change (sample page, totals of these lines only):</div><canvas style="width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fff"></canvas>`;
@@ -6793,7 +6801,8 @@ async function makePdf(){
   if (rg === "dates" && fr && to && fr > to) throw new Error("The From date is after the To date.");
   if (!F.length) throw new Error(data.flights.length ? "No flights in that date range." : "Import or add some flights first.");
   if (!window.PDFLib) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js");
-  return prFmt === "ZA" ? makeZaPdf(F, before) : tpl ? makeTplPdf(prFmt, F, before) : makeEasaPdf(F, rows, before, pageOffset);
+  const P = F.map(xRemarks);
+  return prFmt === "ZA" ? makeZaPdf(P, before) : tpl ? makeTplPdf(prFmt, P, before) : makeEasaPdf(P, rows, before, pageOffset);
 }
 $("#btnMakePdf").addEventListener("click", async () => {
   const btn = $("#btnMakePdf"); btn.disabled = true; $("#prMsg").textContent = "Building PDF…"; $("#prMsg").style.color = "";
