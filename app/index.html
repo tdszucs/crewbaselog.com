@@ -476,6 +476,16 @@ td.r,th.r{text-align:right}
 .rephd{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;word-break:break-all}
 .repctl{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;margin-top:8px}
 .repctl select{width:auto}
+.tstwrap{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.tstsrc canvas{width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
+.tstnav{display:flex;gap:8px;align-items:center;margin:0 0 8px;flex-wrap:wrap}
+.tsttab{overflow:auto;max-height:70vh;border:1px solid var(--line);border-radius:8px}
+.tsttab table{border-collapse:collapse;font-size:12px;white-space:nowrap;width:100%}
+.tsttab th,.tsttab td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left}
+.tsttab th{position:sticky;top:0;background:var(--bg);z-index:1}
+.tsttab td.r,.tsttab th.r{text-align:right}
+.tsttab tr.sim td{background:rgba(0,0,0,.04)}
+.tstexp iframe{width:100%;height:75vh;border:1px solid var(--line);border-radius:8px}
 @media (max-width:640px){ .repctl{grid-template-columns:1fr} }
 dialog.repdlg{width:min(480px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:22px;border:0;border-radius:14px;background:var(--surface);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
 dialog.repdlg::backdrop{background:rgba(8,20,30,.55)}
@@ -1083,6 +1093,7 @@ dialog.kofi iframe{display:block;width:100%;height:min(690px,calc(100dvh - 150px
       </section>
       <section data-ad="files" class="hidden">
       <div class="card"><h3>Files sent for help</h3><p class="hint" style="margin:0 0 12px;font-size:14px">Files pilots sent because the app couldn't read them. Claude checks new ones every 8 hours, fixes the reader, marks them <b>Works now</b> and deletes them. Any file still here after 30 days is deleted automatically. A file also turns to Works now by itself when its pilot imports it successfully. Then press <b>Email the pilot</b>: your email app opens with the message ready.</p><div id="adReps"></div></div>
+      <div class="card hidden" id="adTest"></div>
       </section>
       <section data-ad="jobs" class="hidden">
         <div class="card"><h3>Add a vacancy</h3>
@@ -1681,7 +1692,7 @@ function renderAdReps(){
     ${r.error ? `<div style="color:var(--bad);font-size:13px;margin:0 0 4px">App said: ${esc(r.error)}</div>` : ""}${r.note ? `<div style="font-size:13px;margin:0 0 4px">Pilot's note: “${esc(r.note)}”</div>` : ""}
     <div class="repctl"><select data-repstatus>${Object.entries(REP_STATUS).map(([k, [t]]) => `<option value="${k}"${k === r.status ? " selected" : ""}>${t}</option>`).join("")}</select>
       <input data-repnote placeholder="Note to the pilot (optional)" value="${esc(r.admin_note || "")}"><button class="btn small" type="button" data-repsave>Save</button></div>
-    <div class="row-actions" style="margin:8px 0 0">${r.file_deleted ? "" : `<button class="btn ghost small" type="button" data-repget>Download</button><button class="btn ghost small" type="button" data-repdel style="color:var(--bad)">Delete file</button>`}
+    <div class="row-actions" style="margin:8px 0 0">${r.file_deleted ? "" : `<button class="btn small" type="button" data-reptest>Test import</button><button class="btn ghost small" type="button" data-repget>Download</button><button class="btn ghost small" type="button" data-repdel style="color:var(--bad)">Delete file</button>`}
       ${r.status === "done" || r.status === "cannot" ? `<button class="btn${r.emailed_at ? " ghost" : ""} small" type="button" data-repmail>Email the pilot</button>${r.emailed_at ? `<span class="hint">emailed ${fmtDate(r.emailed_at.slice(0, 10))}</span>` : ""}` : ""}</div></div>`; }).join("");
 }
 $("#adReps").addEventListener("click", async e => {
@@ -1693,11 +1704,86 @@ $("#adReps").addEventListener("click", async e => {
     // just marked as working (or not possible): write the email to the pilot
     if (u.status !== was && (u.status === "done" || u.status === "cannot") && !r.emailed_at) repMail(r); }
   if (b.hasAttribute("data-repmail")) repMail(r);
+  if (b.hasAttribute("data-reptest")) repTest(r);
   if (b.hasAttribute("data-repdel")) { if (!confirm(`Delete ${r.file_name} from storage? The report stays in the list.`)) return;
     const d = await db.storage.from("file-reports").remove([r.path]); if (d.error) return alert(d.error.message);
     await db.from("file_reports").update({ file_deleted: true, updated_at: new Date().toISOString() }).eq("id", r.id); r.file_deleted = true; renderAdReps(); }
 });
 $("#adRefresh").addEventListener("click", () => renderAdmin(true));
+/* Admin: test a file a pilot sent, with the app's own reader, without touching your logbook: the original pages,
+   the lines it turns into, the check against the file's own totals, and the logbook PDF they would get */
+let tst = null;
+async function repTest(r){
+  const box = $("#adTest"); box.classList.remove("hidden");
+  box.innerHTML = `<h3>Test import: ${esc(r.file_name)}</h3><p class="hint">Reading the file…</p>`; box.scrollIntoView({ behavior: "smooth", block: "start" });
+  const dl = await Auth.db().storage.from("file-reports").download(r.path);
+  if (dl.error) { box.innerHTML = `<h3>Test import: ${esc(r.file_name)}</h3><p style="color:var(--bad)">Couldn't get the file: ${esc(dl.error.message)}</p>`; return; }
+  const buf = await dl.data.arrayBuffer(), isPdf = /\.pdf$/i.test(r.file_name) || dl.data.type === "application/pdf";
+  tst = { r, buf, isPdf, page: 1, res: null, err: "", show: 200 };
+  if (isPdf) {
+    try { tst.res = await parseEasaLogbookPDF(buf.slice(0)); } catch (x) { console.warn(x); tst.err = "Couldn't read that PDF: " + (x.message || x); }
+    if (!tst.res && !tst.err) tst.err = "The app still can't read this PDF: no logbook layout it knows was found.";
+    else if (tst.res && !tst.res.flights.length) tst.err = "No flights found in this PDF (a scan?).";
+    try { if (!window.pdfjsLib) { await loadScript(PDFJS + "pdf.min.js"); pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.js"; }
+      tst.doc = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise; } catch (x) { tst.doc = null; }
+  } else tst.text = new TextDecoder().decode(buf.slice(0, 200000));
+  renderTest();
+}
+function renderTest(){
+  const box = $("#adTest"), { r, res, err } = tst, F = res?.flights || [];
+  const sims = F.filter(isSim).length, dates = F.map(f => f.date).filter(Boolean).sort();
+  const t = m => m ? fmtMin(m) : "", cols = ["Date","Flt","From","Dep","To","Arr","Type","Reg","PIC name","Total","Night","IFR","PIC","COP","Dual","Instr","Ldg D","Ldg N","FSTD","FSTD type","Remarks"];
+  const row = f => [fmtDate(f.date), f.flightNo, f.from, f.out, f.to, f.in, f.acType, f.reg, f.picName, t(f.total), t(f.night), t(f.ifr), t(f.pic), t(f.copilot), t(f.dual), t(f.instructor), f.ldgDay || "", f.ldgNight || "", t(f.fstdTime), f.fstdType || "", f.remarks || ""];
+  const num = new Set([9,10,11,12,13,14,15,16,17,18]);
+  box.innerHTML = `<div class="rephd"><h3 style="margin:0">Test import: ${esc(r.file_name)}</h3><button class="btn ghost small" type="button" data-tstclose>Close</button></div>
+    <p class="hint" style="margin:4px 0 12px">Read with the app's own reader, as the pilot's import would be. Nothing is added to your logbook.</p>
+    ${err ? `<div class="notice" style="border-color:var(--bad);margin:0 0 12px"><b style="color:var(--bad)">${esc(err)}</b></div>` : ""}
+    ${F.length ? `<div style="margin:0 0 6px"><b>${(F.length - sims).toLocaleString()} flights</b>${sims ? ` · ${sims} simulator session${sims === 1 ? "" : "s"}` : ""} · ${fmtDate(dates[0])} to ${fmtDate(dates[dates.length - 1])}${res.prev?.total ? ` · brought forward ${fmtHrs(res.prev.total)}` : ""}</div>${easaCheck(res) || '<div class="hint">This file prints no totals to check against.</div>'}` : ""}
+    <div class="tstwrap" style="margin-top:14px">
+      ${tst.doc ? `<div class="tstsrc"><div class="tstnav"><b>The file they sent</b><button class="btn ghost small" type="button" data-tstpg="-1">‹</button><span>page <input type="number" min="1" max="${tst.doc.numPages}" value="${tst.page}" data-tstgo style="width:70px"> of ${tst.doc.numPages}</span><button class="btn ghost small" type="button" data-tstpg="1">›</button></div><canvas id="tstCanvas"></canvas></div>`
+        : tst.text != null ? `<div><b>The file they sent</b> (first lines)<pre class="tsttab" style="padding:8px;margin:6px 0 0;font-size:12px">${esc(tst.text.split(/\r?\n/).slice(0, 60).join("\n"))}</pre><p class="hint">Only PDFs can be test-read here; for this file press Download and import it on a test account.</p></div>` : ""}
+      ${F.length ? `<div><div class="tstnav"><b>What it turns into</b><span class="hint">${F.length > tst.show ? `first ${tst.show} of ${F.length.toLocaleString()} lines` : `${F.length.toLocaleString()} lines`}</span>${F.length > tst.show ? `<button class="btn ghost small" type="button" data-tstmore>Show all</button>` : ""}</div>
+        <div class="tsttab"><table><thead><tr>${cols.map((c, i) => `<th${num.has(i) ? ' class="r"' : ""}>${c}</th>`).join("")}</tr></thead><tbody>${F.slice(0, tst.show).map(f => `<tr${isSim(f) ? ' class="sim"' : ""}>${row(f).map((v, i) => `<td${num.has(i) ? ' class="r"' : ""}>${esc(String(v ?? ""))}</td>`).join("")}</tr>`).join("")}</tbody></table></div></div>
+      <div class="tstexp"><div class="tstnav"><b>Their logbook from CrewBase Log</b><button class="btn small" type="button" data-tstpdf>Make the EASA logbook PDF</button><span class="hint" id="tstMsg"></span></div><div id="tstPdf"></div></div>` : ""}
+    </div>`;
+  drawTestPage();
+}
+async function drawTestPage(which){
+  const exp = which === "exp", c = $(exp ? "#tstExpCanvas" : "#tstCanvas"), doc = exp ? tst?.exp : tst?.doc; if (!c || !doc) return;
+  const pg = await doc.getPage(exp ? tst.epage : tst.page), v = pg.getViewport({ scale: 2 });
+  c.width = v.width; c.height = v.height; await pg.render({ canvasContext: c.getContext("2d"), viewport: v }).promise;
+}
+async function testPdf(){
+  const F = [...tst.res.flights].sort((a, b) => (a.date || "").localeCompare(b.date || "")), msg = $("#tstMsg"); msg.textContent = "Building…";
+  // the export reads the brought-forward totals from the logbook: lend it the file's for a moment
+  const keep = data.prev;
+  try {
+    if (!window.PDFLib) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js");
+    data.prev = tst.res.prev || null;
+    const bytes = await makeEasaPdf(F, +$("#prRows").value || 18);
+    if (tst.url) URL.revokeObjectURL(tst.url);
+    tst.url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    tst.exp = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise; tst.epage = 1;
+    $("#tstPdf").innerHTML = `<div class="tstnav"><button class="btn ghost small" type="button" data-tstep="-1">‹</button><span>page <input type="number" min="1" max="${tst.exp.numPages}" value="1" data-tstego style="width:70px"> of ${tst.exp.numPages}</span><button class="btn ghost small" type="button" data-tstep="1">›</button>
+      <a class="btn ghost small" href="${tst.url}" download="test-${esc(tst.r.file_name.replace(/\.[^.]+$/, ""))}-easa.pdf">Download it</a></div><div class="tstsrc"><canvas id="tstExpCanvas"></canvas></div>
+      <p class="hint">Made with your profile's name and signature settings; the pilot's own copy uses theirs.</p>`;
+    drawTestPage("exp");
+    msg.textContent = "";
+  } catch (x) { console.error(x); msg.textContent = x.message || "Couldn't build the PDF."; }
+  finally { data.prev = keep; }
+}
+$("#adTest").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || !tst) return;
+  if (b.hasAttribute("data-tstclose")) { $("#adTest").classList.add("hidden"); $("#adTest").innerHTML = ""; if (tst.url) URL.revokeObjectURL(tst.url); tst = null; return; }
+  if (b.dataset.tstpg) { tst.page = Math.min(tst.doc.numPages, Math.max(1, tst.page + +b.dataset.tstpg)); $("[data-tstgo]").value = tst.page; drawTestPage(); }
+  if (b.dataset.tstep) { tst.epage = Math.min(tst.exp.numPages, Math.max(1, tst.epage + +b.dataset.tstep)); $("[data-tstego]").value = tst.epage; drawTestPage("exp"); }
+  if (b.hasAttribute("data-tstmore")) { tst.show = Infinity; renderTest(); }
+  if (b.hasAttribute("data-tstpdf")) testPdf();
+});
+$("#adTest").addEventListener("change", e => {
+  if (e.target.matches("[data-tstego]") && tst?.exp) { tst.epage = Math.min(tst.exp.numPages, Math.max(1, +e.target.value || 1)); e.target.value = tst.epage; return drawTestPage("exp"); }
+  if (!e.target.matches("[data-tstgo]") || !tst?.doc) return; tst.page = Math.min(tst.doc.numPages, Math.max(1, +e.target.value || 1)); e.target.value = tst.page; drawTestPage(); });
+
 ["#adWho", "#adWhat"].forEach(x => $(x).addEventListener("change", () => adData && renderAdLog())); $("#adFindAct").addEventListener("input", () => adData && renderAdLog());
 ["#adFind", "#adShow", "#adSort"].forEach(x => $(x).addEventListener(x === "#adFind" ? "input" : "change", () => { adShowN = 50; if (adData) renderAdUsers(); }));
 $("#adUsersMore").addEventListener("click", () => { adShowN += 50; renderAdUsers(); });
